@@ -109,7 +109,7 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
     <div class="sums" id="sums"></div>
     <div class="card" style="padding:6px 12px">
       <table>
-        <thead><tr><th>桌號</th><th>店別</th><th class="r">人數</th><th>時段</th><th>付款方式</th><th class="r">金額</th></tr></thead>
+        <thead><tr><th>桌號</th><th>店別</th><th class="r">人數</th><th>時段</th><th>付款方式</th><th class="r">時段費</th><th class="r">小費</th></tr></thead>
         <tbody id="paidList"></tbody>
       </table>
     </div>
@@ -292,7 +292,7 @@ async function load() {
 function onBillChange(payload) {
   const n = payload.new, o = payload.old;
   if (n && n.status === "paid" && (!o || o.status !== "paid") && n.payment_method?.startsWith("ecpay:")) {
-    toast(`✅ ${n.label || n.store} 已自助付款 $${NT.format(n.amount)}`);
+    toast(`✅ ${n.label || n.store} 已自助付款 $${NT.format(n.amount)}` + (n.tip ? `，另請喝咖啡 $${NT.format(n.tip)} ☕` : ""));
   }
   load();
 }
@@ -327,14 +327,17 @@ function render() {
   $("paidList").innerHTML = paid.map((b) => `<tr>
     <td>${esc(b.label || "—")}</td><td><span class="tag ${storeCls(b.store)}">${esc(b.store)}</span></td>
     <td class="r num">${b.party_size}</td><td class="num">${hm(b.started_at)}–${hm(b.ended_at)}</td>
-    <td>${esc(methodName(b.payment_method))}</td><td class="r num">$${NT.format(b.amount)}</td></tr>`).join("") ||
-    '<tr><td colspan="6" class="faint">今天還沒有結帳紀錄</td></tr>';
+    <td>${esc(methodName(b.payment_method))}</td><td class="r num">$${NT.format(b.amount)}</td>
+    <td class="r num">${b.tip ? "☕ $" + NT.format(b.tip) : ""}</td></tr>`).join("") ||
+    '<tr><td colspan="7" class="faint">今天還沒有結帳紀錄</td></tr>';
 
   const by = {};
   paid.forEach((b) => { const k = b.payment_method?.startsWith("ecpay:") ? "QR 自助" : b.payment_method; by[k] = (by[k] || 0) + b.amount; });
   const total = paid.reduce((s, b) => s + b.amount, 0);
-  $("sums").innerHTML = `<div class="sum">合計<b class="num">$${NT.format(total)}</b></div>` +
-    Object.entries(by).map(([k, v]) => `<div class="sum">${esc(k)}<b class="num">$${NT.format(v)}</b></div>`).join("");
+  const tips = paid.reduce((s, b) => s + (b.tip || 0), 0), tipCount = paid.filter((b) => b.tip > 0).length;
+  $("sums").innerHTML = `<div class="sum">營收合計<b class="num">$${NT.format(total)}</b></div>` +
+    Object.entries(by).map(([k, v]) => `<div class="sum">${esc(k)}<b class="num">$${NT.format(v)}</b></div>`).join("") +
+    (tips ? `<div class="sum">☕ 咖啡小費（${tipCount} 筆，不計入營收）<b class="num">$${NT.format(tips)}</b></div>` : "");
 
   // 異常：重複付款或金額不符 → 提醒員工處理退款
   const billsById = Object.fromEntries(state.bills.map((b) => [b.id, b]));

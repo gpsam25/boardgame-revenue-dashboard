@@ -75,7 +75,7 @@ export interface CheckoutInput {
   hashIV: string;
   merchantTradeNo: string;
   amount: number;
-  itemName: string;
+  itemName: string | string[];   // 多品項以陣列傳入，會以 # 串接（綠界格式）
   tradeDesc: string;
   returnURL: string;       // 綠界伺服器通知（server-to-server）
   clientBackURL?: string;  // 付款頁「返回商店」按鈕
@@ -94,7 +94,7 @@ export async function buildCheckoutParams(i: CheckoutInput): Promise<Params> {
     PaymentType: "aio",
     TotalAmount: String(i.amount),
     TradeDesc: sanitizeText(i.tradeDesc, 200),
-    ItemName: sanitizeText(i.itemName, 400),
+    ItemName: (Array.isArray(i.itemName) ? i.itemName : [i.itemName]).map((x) => sanitizeText(x, 200)).join("#").slice(0, 400),
     ReturnURL: i.returnURL,
     ChoosePayment: i.choosePayment || "ALL",
     EncryptType: "1",

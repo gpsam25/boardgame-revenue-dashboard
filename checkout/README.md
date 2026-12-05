@@ -38,6 +38,15 @@ bills.status = paid ──Realtime──▶ 員工端跳出通知；客人頁顯
 
 **⚠️ 預設價格（平日 60／假日 80 元/小時，上限 240／320）只是範例**，請在 Supabase 的 Table Editor 修改 `pricing_plans`。改完立即生效，進行中的帳單也會以新價格計算。
 
+## 小費（請店員喝咖啡）
+
+客人付款頁可選「不用了／$50／$100／$150／自訂」，跟時段費一起刷卡。
+
+- 選項在 `checkout/config.js` 的 `TIP_OPTIONS` 調整；單筆上限 2000 元（資料庫 `max_tip()`）
+- 資料庫分開記錄：`bills.amount` 只有時段費（營收），`bills.tip` 是小費；員工端「營收合計」不含小費，另有小費統計
+- 綠界訂單會列兩個品項（時段費、請店員喝咖啡），對帳時一目了然
+- 小費會一起撥款到店家的綠界帳戶，再由店內自行分配給店員
+
 金額一律由資料庫的 `quote_bill()` 計算，客人頁面與 Edge Function 都不自己算錢，無法從前端竄改。
 
 ## 上線步驟
@@ -45,7 +54,7 @@ bills.status = paid ──Realtime──▶ 員工端跳出通知；客人頁顯
 ### 1. 建立 Supabase 專案（免費方案即可）
 
 1. 到 supabase.com 建立專案，區域選 **Northeast Asia (Tokyo)** 或 Singapore
-2. SQL Editor → 貼上 `supabase/migrations/20261205000000_self_checkout.sql` 執行
+2. SQL Editor → 依檔名順序貼上 `supabase/migrations/` 內的每個 `.sql` 檔執行
 3. Authentication → Sign In / Providers：**關閉「Allow new users to sign up」**
 4. Authentication → Users → Add user：為每位員工建立帳號（Email + 密碼）
 5. 把員工加入名單（SQL Editor）：

@@ -1,5 +1,5 @@
 // 客人按「前往付款」：鎖定金額、建立綠界訂單，回傳要自動送出的表單欄位
-// POST { token: string, back_url?: string }
+// POST { token: string, tip?: number, back_url?: string }
 import { buildCheckoutParams, ECPAY_ENDPOINTS } from "../_shared/ecpay.ts";
 import { adminClient, corsHeaders, ecpayConfig, env } from "../_shared/env.ts";
 
@@ -7,6 +7,7 @@ const ERRORS: Record<string, [number, string]> = {
   BILL_NOT_FOUND: [404, "找不到這張帳單"],
   BILL_NOT_OPEN: [409, "這張帳單已結帳或已取消"],
   ZERO_AMOUNT: [409, "目前沒有應付金額"],
+  BAD_TIP: [400, "小費金額不正確"],
 };
 
 function json(body: unknown, status = 200) {
@@ -34,7 +35,7 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") return json({ error: "method not allowed" }, 405);
 
-  let body: { token?: unknown; back_url?: unknown };
+  let body: { token?: unknown; tip?: unknown; back_url?: unknown };
   try {
     body = await req.json();
   } catch {
@@ -42,10 +43,12 @@ Deno.serve(async (req) => {
   }
   const token = typeof body.token === "string" ? body.token : "";
   if (!/^[0-9a-f]{32,64}$/.test(token)) return json({ error: "找不到這張帳單" }, 404);
+  const tip = body.tip === undefined || body.tip === null ? 0 : body.tip;
+  if (typeof tip !== "number" || !Number.isInteger(tip) || tip < 0) return json({ error: ERRORS.BAD_TIP[1] }, 400);
 
   const cfg = ecpayConfig();
   const db = adminClient();
-  const { data, error } = await db.rpc("begin_payment", { p_token: token, p_provider: "ecpay" });
+  const { data, error } = await db.rpc("begin_payment", { p_token: token, p_provider: "ecpay", p_tip: tip });
   if (error) {
     const code = Object.keys(ERRORS).find((k) => error.message.includes(k));
     if (code) return json({ error: ERRORS[code][1], code }, ERRORS[code][0]);
@@ -55,7 +58,8 @@ Deno.serve(async (req) => {
 
   const q = data.quote;
   const hours = Math.round((q.billable_minutes / 60) * 10) / 10;
-  const itemName = `${data.store} 時段費 ${data.party_size}人 x ${hours}小時` + (q.capped ? "(已達上限)" : "");
+  const itemName = [`${data.store} 時段費 ${data.party_size}人 x ${hours}小時` + (q.capped ? "(已達上限)" : "") + ` ${data.fee}元`];
+  if (data.tip > 0) itemName.push(`請店員喝咖啡 ${data.tip}元`);
 
   const fields = await buildCheckoutParams({
     merchantId: cfg.merchantId,
@@ -75,6 +79,8 @@ Deno.serve(async (req) => {
     action: ECPAY_ENDPOINTS[cfg.mode],
     fields,
     amount: data.amount,
+    fee: data.fee,
+    tip: data.tip,
     quote: q,
   });
 });

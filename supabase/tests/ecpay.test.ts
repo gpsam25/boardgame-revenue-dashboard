@@ -39,3 +39,12 @@ test("建立的參數可通過驗章，竄改金額則失敗", async () => {
 test("台灣時間午夜顯示 00 時", () => {
   assert.equal(taipeiTradeDate(new Date("2026-12-04T16:00:05Z")), "2026/12/05 00:00:05");
 });
+
+test("多品項以 # 串接，品項內的 # 會被移除", async () => {
+  const p = await buildCheckoutParams({
+    merchantId: "3002607", hashKey: KEY, hashIV: IV, merchantTradeNo: "BG1", amount: 220,
+    itemName: ["布萊梅 時段費 2人 x 1小時 120元", "請店員喝咖啡 #100元"], tradeDesc: "t", returnURL: "https://x",
+  });
+  assert.equal(p.ItemName, "布萊梅 時段費 2人 x 1小時 120元#請店員喝咖啡 100元");
+  assert.ok(await verifyCheckMacValue(p, KEY, IV));
+});

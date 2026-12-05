@@ -18,6 +18,7 @@ grant execute on function auth.uid() to anon, authenticated, service_role;
 alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
 alter default privileges in schema public grant all on functions to anon, authenticated, service_role;
 SQL
-"${P[@]}" -f migrations/20261205000000_self_checkout.sql
-"${P[@]}" -f migrations/20261205000000_self_checkout.sql   # 可重複執行
+for pass in 1 2; do   # 跑兩次確認可重複執行
+  for f in migrations/*.sql; do "${P[@]}" -f "$f"; done
+done
 "${P[@]}" -o /dev/null -f tests/checkout_test.sql 2>&1 | sed "s/^psql:[^ ]* NOTICE:  //"
