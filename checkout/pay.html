@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>自助結帳</title>
+<link rel="stylesheet" href="common.css">
+<script src="config.js"></script>
+<style>
+body{padding:max(20px,env(safe-area-inset-top)) 16px 120px;min-height:100vh}
+.wrap{max-width:460px;margin:0 auto}
+.store{font-size:14px;color:var(--text-2);margin-bottom:2px}
+.big{font-size:44px;font-weight:700;letter-spacing:-1px;margin:6px 0 2px}
+.rows{margin-top:14px}
+.rows div{display:flex;justify-content:space-between;padding:9px 0;border-bottom:.5px solid var(--border);font-size:15px}
+.rows div span:first-child{color:var(--text-2)}
+.calc{background:var(--surface-2);border-radius:12px;padding:12px 14px;margin-top:14px;font-size:14px;color:var(--text-2)}
+.tip{margin-top:14px}
+.tip h2{font-size:16px;margin:0 0 2px}
+.chips{display:grid;grid-template-columns:repeat(auto-fit,minmax(56px,1fr));gap:6px;margin-top:10px}
+.chips button{padding:8px 4px;font-size:15px;min-height:46px}
+.chips button.on{background:var(--text);color:var(--bg);border-color:var(--text);font-weight:600}
+.custom{display:flex;gap:8px;margin-top:10px;align-items:center}
+.custom input{flex:1}
+.total{display:flex;justify-content:space-between;font-size:15px;padding:4px 2px 0}
+.total.grand{font-size:18px;font-weight:600;margin-top:4px}
+.thanks{color:var(--warn);font-size:14px;margin-top:8px}
+.bar{position:fixed;left:0;right:0;bottom:0;padding:12px 16px max(14px,env(safe-area-inset-bottom));
+  background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(8px);border-top:.5px solid var(--border)}
+.bar .in{max-width:460px;margin:0 auto}
+.bar button{width:100%;min-height:54px;font-size:18px}
+.done{text-align:center;padding:30px 18px}
+.done .check{width:84px;height:84px;border-radius:50%;background:var(--ok);color:#fff;font-size:48px;line-height:84px;margin:0 auto 14px}
+.done.cancel .check{background:var(--text-3)}
+.pulse{animation:p 1.6s ease-in-out infinite}
+@keyframes p{50%{opacity:.45}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div id="loading" class="faint" style="text-align:center;margin-top:30vh">讀取中…</div>
+
+  <section id="billView" class="hidden">
+    <div class="card">
+      <div class="store" id="store"></div>
+      <h1 id="label"></h1>
+      <div class="big num" id="amount"></div>
+      <div class="faint" id="asof"></div>
+      <div class="rows num">
+        <div><span>人數</span><span id="party"></span></div>
+        <div><span>入場時間</span><span id="start"></span></div>
+        <div><span>已使用</span><span id="used"></span></div>
+        <div><span>費率</span><span id="rate"></span></div>
+      </div>
+      <div class="calc num" id="calc"></div>
+    </div>
+    <div class="card tip">
+      <h2>☕ 請店員喝杯咖啡？</h2>
+      <div class="faint">玩得開心的話，可以加點小費請店員喝咖啡，完全自由</div>
+      <div class="chips" id="tipChips"></div>
+      <div class="custom hidden" id="tipCustomRow">
+        <input id="tipCustom" type="number" inputmode="numeric" min="0" step="1" placeholder="輸入金額">
+        <span class="muted">元</span>
+      </div>
+      <div class="err" id="tipErr"></div>
+      <div id="totals" class="num"></div>
+    </div>
+    <p class="faint" style="margin-top:14px">按下「前往付款」後將以當下時間結算並前往綠界安全付款頁面；付款完成後本頁會自動顯示結果，請出示給店員確認。</p>
+    <div class="err" id="err"></div>
+  </section>
+
+  <section id="doneView" class="card done hidden">
+    <div class="check">✓</div>
+    <h1>付款完成</h1>
+    <div class="big num" id="doneAmount"></div>
+    <div class="muted" id="doneMeta"></div>
+    <div class="thanks hidden" id="doneTip"></div>
+    <p class="faint" id="doneTime"></p>
+    <p class="muted">感謝光臨，歡迎再來玩！</p>
+  </section>
+
+  <section id="waitView" class="card done hidden">
+    <h1 class="pulse">確認付款結果中…</h1>
+    <p class="muted">若已完成付款，結果通常會在幾秒內顯示。</p>
+    <button id="waitBack">返回帳單</button>
+  </section>
+
+  <section id="msgView" class="card done hidden">
+    <div class="check" id="msgIcon">!</div>
+    <h1 id="msgTitle"></h1>
+    <p class="muted" id="msgText"></p>
+  </section>
+</div>
+
+<div class="bar hidden" id="bar"><div class="in">
+  <button class="primary" id="payBtn">前往付款</button>
+</div></div>
+
+<script>
+const CFG = window.CHECKOUT_CONFIG;
+const $ = (id) => document.getElementById(id);
+const NT = new Intl.NumberFormat("zh-TW");
+const tw = (d, o) => new Intl.DateTimeFormat("zh-TW", { timeZone: "Asia/Taipei", hour12: false, ...o }).format(new Date(d));
+const hm = (d) => tw(d, { hour: "2-digit", minute: "2-digit" });
+const dur = (m) => (m >= 60 ? Math.floor(m / 60) + " 小時 " : "") + (m % 60 ? (m % 60) + " 分" : m >= 60 ? "" : "0 分");
+const token = new URLSearchParams(location.search).get("t") || "";
+const WAIT_KEY = "checkout.waiting." + token;
+let bill = null, timer = null;
+const TIP_OPTIONS = CFG.TIP_OPTIONS || [0, 50, 100, 150];
+let tip = 0, tipMode = 0;   // tipMode：選中的選項金額，或 "custom"
+
+
+function show(id) {
+  ["loading", "billView", "doneView", "waitView", "msgView"].forEach((x) => $(x).classList.toggle("hidden", x !== id));
+  $("bar").classList.toggle("hidden", id !== "billView");
+}
+function message(title, text, icon = "!") {
+  $("msgTitle").textContent = title; $("msgText").textContent = text; $("msgIcon").textContent = icon;
+  show("msgView");
+}
+
+async function fetchBill() {
+  const r = await fetch(`${CFG.SUPABASE_URL}/rest/v1/rpc/get_bill`, {
+    method: "POST",
+    headers: { apikey: CFG.SUPABASE_ANON_KEY, "Content-Type": "application/json" },
+    body: JSON.stringify({ p_token: token }),
+  });
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  return r.json();
+}
+
+async function refresh() {
+  try {
+    bill = await fetchBill();
+  } catch (e) {
+    if (!bill) message("暫時無法連線", "請稍後重新整理，或洽櫃台結帳。");
+    return;
+  }
+  if (!bill) return message("找不到帳單", "QR Code 可能已失效，請洽櫃台。");
+
+  if (bill.status === "paid") {
+    sessionStorage.removeItem(WAIT_KEY);
+    $("doneAmount").textContent = "$" + NT.format(bill.amount + (bill.tip || 0));
+    $("doneTip").classList.toggle("hidden", !bill.tip);
+    $("doneTip").textContent = bill.tip ? `含小費 $${NT.format(bill.tip)}・謝謝你的咖啡 ☕` : "";
+    $("doneMeta").textContent = `${bill.label ? bill.label + "・" : ""}${bill.store}・${bill.party_size} 人`;
+    $("doneTime").textContent = `${hm(bill.started_at)}–${hm(bill.ended_at)}・付款時間 ${tw(bill.paid_at, { dateStyle: "short", timeStyle: "short" })}`;
+    show("doneView");
+    return schedule(0);
+  }
+  if (bill.status === "cancelled") {
+    sessionStorage.removeItem(WAIT_KEY);
+    return message("帳單已取消", "如有疑問請洽櫃台。", "×"), schedule(0);
+  }
+
+  // 剛從綠界回來：先顯示等待畫面，最多 2 分鐘
+  const waitingSince = +sessionStorage.getItem(WAIT_KEY) || 0;
+  if (waitingSince && Date.now() - waitingSince < 120000) {
+    show("waitView");
+    return schedule(3000);
+  }
+  sessionStorage.removeItem(WAIT_KEY);
+  renderBill();
+  schedule(30000);
+}
+
+function schedule(ms) {
+  clearTimeout(timer);
+  if (ms) timer = setTimeout(refresh, ms);
+}
+
+function renderBill() {
+  const q = bill.quote;
+  $("store").textContent = bill.store;
+  $("label").textContent = bill.label ? `桌號 ${bill.label}` : "自助結帳";
+  $("amount").textContent = "$" + NT.format(q.amount);
+  $("asof").textContent = `${hm(q.at)} 的金額，時間到了會自動更新`;
+  $("party").textContent = bill.party_size + " 人";
+  $("start").textContent = hm(bill.started_at);
+  $("used").textContent = dur(q.minutes);
+  $("rate").textContent = (bill.rate_type === "weekend" ? "假日" : "平日") + ` 每人每小時 $${q.hourly}`;
+  $("calc").textContent = q.capped
+    ? `已達每人上限 $${q.cap} × ${q.party_size} 人 = $${NT.format(q.amount)}`
+    : `計費 ${dur(q.billable_minutes)}：每人 $${q.per_person} × ${q.party_size} 人 = $${NT.format(q.amount)}`;
+  renderTip();
+  $("payBtn").disabled = false;
+  show("billView");
+}
+
+function tipLabel(v) { return v === 0 ? "不用了" : v === "custom" ? "自訂" : "$" + v; }
+function readTip() {
+  if (tipMode !== "custom") return tipMode;
+  const raw = $("tipCustom").value.trim();
+  if (raw === "") return 0;
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= 0 ? n : NaN;
+}
+function renderTip() {
+  $("tipChips").innerHTML = [...TIP_OPTIONS, "custom"].map((v) =>
+    `<button type="button" data-v="${v}" class="${v === tipMode ? "on" : ""}">${tipLabel(v)}</button>`).join("");
+  $("tipCustomRow").classList.toggle("hidden", tipMode !== "custom");
+  tip = readTip();
+  const max = bill.max_tip || 2000, bad = !Number.isInteger(tip) || tip > max;
+  $("tipErr").textContent = bad ? `小費請輸入 0–${NT.format(max)} 的整數` : "";
+  const fee = bill.quote.amount, t = bad ? 0 : tip;
+  $("totals").innerHTML = t ? `<div class="total"><span class="muted">時段費</span><span>$${NT.format(fee)}</span></div>
+    <div class="total"><span class="muted">咖啡小費</span><span>$${NT.format(t)}</span></div>
+    <div class="total grand"><span>合計</span><span>$${NT.format(fee + t)}</span></div>` : "";
+  $("payBtn").textContent = `前往付款 $${NT.format(fee + t)}`;
+  $("payBtn").disabled = bad;
+}
+$("tipChips").onclick = (e) => {
+  const v = e.target.dataset.v; if (v === undefined) return;
+  tipMode = v === "custom" ? "custom" : Number(v);
+  renderTip();
+  if (tipMode === "custom") $("tipCustom").focus();
+};
+$("tipCustom").oninput = renderTip;
+
+$("payBtn").onclick = async () => {
+  $("err").textContent = "";
+  tip = readTip();
+  if (!Number.isInteger(tip) || tip < 0 || tip > (bill.max_tip || 2000)) return renderTip();
+  $("payBtn").disabled = true;
+  $("payBtn").textContent = "建立付款中…";
+  try {
+    const r = await fetch(`${CFG.SUPABASE_URL}/functions/v1/create-payment`, {
+      method: "POST",
+      headers: { apikey: CFG.SUPABASE_ANON_KEY, "Content-Type": "application/json" },
+      body: JSON.stringify({ token, tip, back_url: location.href }),
+    });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(data.error || "無法建立付款");
+    sessionStorage.setItem(WAIT_KEY, String(Date.now()));
+    const f = document.createElement("form");
+    f.method = "POST"; f.action = data.action; f.acceptCharset = "UTF-8";
+    for (const [k, v] of Object.entries(data.fields)) {
+      const i = document.createElement("input");
+      i.type = "hidden"; i.name = k; i.value = v;
+      f.appendChild(i);
+    }
+    document.body.appendChild(f);
+    f.submit();
+  } catch (e) {
+    $("err").textContent = e.message + "，請稍後再試或洽櫃台。";
+    $("payBtn").disabled = false;
+    refresh();
+  }
+};
+$("waitBack").onclick = () => { sessionStorage.removeItem(WAIT_KEY); refresh(); };
+
+// 從綠界按「返回商店」或切回此分頁時立即更新
+document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && bill && refresh());
+window.addEventListener("pageshow", (e) => e.persisted && refresh());
+
+if (!/^[0-9a-f]{32,64}$/.test(token)) message("連結不完整", "請重新掃描桌上的 QR Code。");
+else refresh();
+</script>
+</body>
+</html>

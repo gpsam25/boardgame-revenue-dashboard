@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>開單與結帳｜員工端</title>
+<link rel="stylesheet" href="common.css">
+<script src="config.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<style>
+body{padding:18px 14px 80px}
+.wrap{max-width:980px;margin:0 auto}
+.top{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.top .sp{flex:1}
+.form{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;align-items:end}
+.stepper{display:flex;gap:6px}
+.stepper input{text-align:center}
+.stepper button{min-width:42px;padding:0}
+.bills{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px}
+.bill .h{display:flex;align-items:center;gap:8px}
+.bill .lab{font-size:19px;font-weight:600}
+.bill .amt{font-size:26px;font-weight:600;letter-spacing:-.5px;margin:6px 0 0}
+.bill .meta{font-size:13px;color:var(--text-2)}
+.bill .acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:12px}
+.bill .acts button{font-size:14px;min-height:38px;padding:6px 11px}
+.bill.paying{border-color:var(--warn);box-shadow:0 0 0 1px var(--warn) inset}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:7px 6px;border-bottom:.5px solid var(--border)}
+th{color:var(--text-2);font-weight:500}
+td.r,th.r{text-align:right}
+.sums{display:flex;gap:10px;flex-wrap:wrap;margin:0 0 10px}
+.sum{background:var(--surface-2);border-radius:10px;padding:8px 12px;font-size:13px}
+.sum b{display:block;font-size:18px}
+.alert{background:var(--warn-bg);color:var(--warn);border-radius:12px;padding:12px 14px;margin-top:14px;font-size:14px}
+dialog{border:0;border-radius:18px;padding:0;max-width:min(440px,94vw);width:100%;background:var(--surface);color:var(--text)}
+dialog::backdrop{background:rgba(0,0,0,.45)}
+.dlg{padding:22px;text-align:center}
+.dlg h3{margin:0 0 2px;font-size:20px}
+#qrbox{display:inline-block;background:#fff;padding:14px;border-radius:12px;margin:14px 0 8px}
+#qrbox img,#qrbox canvas{display:block}
+.dlg .url{font-size:11px;color:var(--text-3);word-break:break-all;margin:4px 0 14px}
+.dlg .row{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
+.login{max-width:360px;margin:12vh auto 0}
+.login > * + *{margin-top:12px}
+@media print{
+  body *{visibility:hidden}
+  #qrDlg,#qrDlg *{visibility:visible}
+  #qrDlg{position:fixed;inset:0;margin:auto;box-shadow:none}
+  #qrDlg .row{display:none}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <!-- 登入 -->
+  <section id="loginView" class="login card hidden">
+    <h1>員工登入</h1>
+    <div><label for="email">Email</label><input id="email" type="email" autocomplete="username"></div>
+    <div><label for="pw">密碼</label><input id="pw" type="password" autocomplete="current-password"></div>
+    <button class="primary" id="loginBtn" style="width:100%">登入</button>
+    <div class="err" id="loginErr"></div>
+  </section>
+
+  <!-- 主畫面 -->
+  <section id="mainView" class="hidden">
+    <div class="top">
+      <h1>開單與結帳</h1>
+      <div class="sp"></div>
+      <div class="seg" id="storeFilter"></div>
+      <span class="faint" id="who"></span>
+      <button id="logoutBtn">登出</button>
+    </div>
+    <div id="dupAlert" class="alert hidden"></div>
+
+    <h2>開新單</h2>
+    <div class="card">
+      <div class="form">
+        <div><label for="fStore">店別</label><select id="fStore"></select></div>
+        <div><label for="fLabel">桌號／備註</label><input id="fLabel" placeholder="例：A3" maxlength="30"></div>
+        <div>
+          <label for="fParty">人數</label>
+          <div class="stepper">
+            <button type="button" data-step="-1" aria-label="減少人數">−</button>
+            <input id="fParty" type="number" min="1" max="50" value="2" inputmode="numeric">
+            <button type="button" data-step="1" aria-label="增加人數">＋</button>
+          </div>
+        </div>
+        <div>
+          <label>費率</label>
+          <div class="seg" id="fRate">
+            <button type="button" data-v="weekday">平日</button>
+            <button type="button" data-v="weekend">假日</button>
+          </div>
+        </div>
+        <div><label for="fStart">入場時間</label><input id="fStart" type="time"></div>
+        <div><button class="primary" id="openBtn" style="width:100%">開單並顯示 QR</button></div>
+      </div>
+      <div class="err" id="openErr"></div>
+      <div class="faint" id="priceHint"></div>
+    </div>
+
+    <h2>進行中 <span class="faint" id="openCount"></span></h2>
+    <div class="bills" id="openList"></div>
+    <p class="faint hidden" id="openEmpty">目前沒有進行中的帳單</p>
+
+    <h2>今日已結帳 <span class="faint">（營業日以早上 6 點為分界）</span></h2>
+    <div class="sums" id="sums"></div>
+    <div class="card" style="padding:6px 12px">
+      <table>
+        <thead><tr><th>桌號</th><th>店別</th><th class="r">人數</th><th>時段</th><th>付款方式</th><th class="r">時段費</th><th class="r">小費</th></tr></thead>
+        <tbody id="paidList"></tbody>
+      </table>
+    </div>
+  </section>
+</div>
+
+<dialog id="qrDlg">
+  <div class="dlg">
+    <h3 id="qrTitle"></h3>
+    <div class="muted" id="qrSub"></div>
+    <div id="qrbox"></div>
+    <div><b>請掃描 QR Code 自助結帳</b></div>
+    <div class="url" id="qrUrl"></div>
+    <div class="row">
+      <button id="qrCopy">複製連結</button>
+      <button id="qrPrint">列印</button>
+      <button class="dark" id="qrClose">關閉</button>
+    </div>
+  </div>
+</dialog>
+
+<script>
+const CFG = window.CHECKOUT_CONFIG;
+const sb = supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY);
+const $ = (id) => document.getElementById(id);
+const NT = new Intl.NumberFormat("zh-TW");
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const tw = (d, o) => new Intl.DateTimeFormat("zh-TW", { timeZone: "Asia/Taipei", hour12: false, ...o }).format(new Date(d));
+const hm = (d) => tw(d, { hour: "2-digit", minute: "2-digit" });
+const storeCls = (s) => (s === CFG.STORES[0] ? "bu" : "be");
+const PAY_TYPES = { Credit: "信用卡", ApplePay: "Apple Pay", GooglePay: "Google Pay", TWQR: "TWQR", WebATM: "網路ATM", ATM: "ATM", CVS: "超商代碼", BARCODE: "超商條碼" };
+const methodName = (m) => {
+  if (!m) return "";
+  if (!m.startsWith("ecpay:")) return m;
+  const t = m.slice(6), k = Object.keys(PAY_TYPES).find((k) => t.startsWith(k));
+  return "QR・" + (k ? PAY_TYPES[k] : t || "線上付款");
+};
+function elapsed(from, to = Date.now()) {
+  const m = Math.max(0, Math.floor((new Date(to) - new Date(from)) / 60000));
+  return (m >= 60 ? Math.floor(m / 60) + " 小時 " : "") + (m % 60) + " 分";
+}
+function toast(msg) {
+  const t = document.createElement("div");
+  t.className = "toast"; t.textContent = msg;
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), 4000);
+}
+function taipeiIsWeekend() {
+  const d = tw(Date.now(), { weekday: "short" });
+  return d.includes("六") || d.includes("日");
+}
+// 營業日以早上 6 點為分界（凌晨結帳算前一天）
+const BUSINESS_DAY_CUTOFF_HOURS = 6;
+const businessDay = (d) => tw(new Date(d).getTime() - BUSINESS_DAY_CUTOFF_HOURS * 3600000, { dateStyle: "short" });
+function payUrl(token) {
+  const base = CFG.PAY_PAGE_URL || new URL("pay.html", location.href).toString();
+  return base + (base.includes("?") ? "&" : "?") + "t=" + token;
+}
+
+let state = { bills: [], attempts: [], plans: {}, store: localStorage.getItem("checkout.store") || "全部", rate: taipeiIsWeekend() ? "weekend" : "weekday" };
+
+// ── 登入 ───────────────────────────────────────────
+async function boot() {
+  const { data: { session } } = await sb.auth.getSession();
+  if (!session) return showLogin();
+  const { data: me } = await sb.from("staff").select("name").eq("user_id", session.user.id).maybeSingle();
+  if (!me) {
+    await sb.auth.signOut();
+    showLogin("這個帳號不在員工名單中，請洽店長");
+    return;
+  }
+  $("who").textContent = me.name;
+  $("loginView").classList.add("hidden");
+  $("mainView").classList.remove("hidden");
+  initMain();
+}
+function showLogin(msg = "") {
+  $("mainView").classList.add("hidden");
+  $("loginView").classList.remove("hidden");
+  $("loginErr").textContent = msg;
+}
+$("loginBtn").onclick = async () => {
+  $("loginErr").textContent = "";
+  const { error } = await sb.auth.signInWithPassword({ email: $("email").value.trim(), password: $("pw").value });
+  if (error) return ($("loginErr").textContent = "登入失敗：" + error.message);
+  boot();
+};
+$("pw").onkeydown = (e) => e.key === "Enter" && $("loginBtn").click();
+$("logoutBtn").onclick = async () => { await sb.auth.signOut(); location.reload(); };
+
+// ── 主畫面 ─────────────────────────────────────────
+let inited = false;
+async function initMain() {
+  if (inited) return;
+  inited = true;
+
+  $("storeFilter").innerHTML = ["全部", ...CFG.STORES].map((s) => `<button data-v="${esc(s)}">${esc(s)}</button>`).join("");
+  $("storeFilter").onclick = (e) => {
+    const v = e.target.dataset.v; if (!v) return;
+    state.store = v; localStorage.setItem("checkout.store", v);
+    if (v !== "全部") $("fStore").value = v;
+    render();
+  };
+  $("fStore").innerHTML = CFG.STORES.map((s) => `<option>${esc(s)}</option>`).join("");
+  if (state.store !== "全部") $("fStore").value = state.store;
+  $("fStore").onchange = renderHint;
+  document.querySelectorAll("[data-step]").forEach((b) => (b.onclick = () => {
+    $("fParty").value = Math.min(50, Math.max(1, (+$("fParty").value || 1) + +b.dataset.step));
+  }));
+  $("fRate").onclick = (e) => { if (e.target.dataset.v) { state.rate = e.target.dataset.v; renderHint(); } };
+  $("fStart").value = hm(Date.now());
+  $("openBtn").onclick = openBill;
+
+  const { data: plans } = await sb.from("pricing_plans").select("*");
+  (plans || []).forEach((p) => (state.plans[p.store] = p));
+  renderHint();
+
+  await load();
+  sb.channel("checkout")
+    .on("postgres_changes", { event: "*", schema: "public", table: "bills" }, onBillChange)
+    .on("postgres_changes", { event: "*", schema: "public", table: "payment_attempts" }, () => load())
+    .subscribe();
+  setInterval(load, 60000);          // 每分鐘重新取得報價
+  setInterval(renderTimes, 15000);   // 計時顯示
+}
+
+function renderHint() {
+  document.querySelectorAll("#fRate button").forEach((b) => b.classList.toggle("on", b.dataset.v === state.rate));
+  const p = state.plans[$("fStore").value];
+  if (!p) return ($("priceHint").textContent = "");
+  const wk = state.rate === "weekend";
+  const hr = wk ? p.weekend_hourly : p.weekday_hourly, cap = wk ? p.weekend_cap : p.weekday_cap;
+  $("priceHint").textContent = `${wk ? "假日" : "平日"}每人每小時 $${hr}` + (cap != null ? `，每人上限 $${cap}` : "") +
+    `｜未滿 ${p.min_minutes} 分以 ${p.min_minutes} 分計，之後每 ${p.unit_minutes} 分一級（寬限 ${p.grace_minutes} 分）`;
+}
+
+function startedAtFromInput() {
+  const v = $("fStart").value;
+  if (!v) return new Date();
+  const [h, m] = v.split(":").map(Number);
+  // 以台灣時間組出今天的入場時刻；若晚於現在（例：跨午夜），視為前一天
+  const today = tw(Date.now(), { year: "numeric", month: "2-digit", day: "2-digit" }).replace(/\//g, "-");
+  let d = new Date(`${today}T${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:00+08:00`);
+  if (d - Date.now() > 5 * 60000) d = new Date(d - 86400000);
+  return d;
+}
+
+async function openBill() {
+  $("openErr").textContent = "";
+  const party = +$("fParty").value;
+  if (!(party >= 1 && party <= 50)) return ($("openErr").textContent = "人數需介於 1–50");
+  $("openBtn").disabled = true;
+  const { data, error } = await sb.from("bills").insert({
+    store: $("fStore").value,
+    label: $("fLabel").value.trim() || null,
+    party_size: party,
+    rate_type: state.rate,
+    started_at: startedAtFromInput().toISOString(),
+  }).select().single();
+  $("openBtn").disabled = false;
+  if (error) return ($("openErr").textContent = "開單失敗：" + error.message);
+  $("fLabel").value = "";
+  $("fStart").value = hm(Date.now());
+  await load();
+  showQR(data);
+}
+
+async function load() {
+  const since = new Date(Date.now() - 36 * 3600000).toISOString();
+  const [b, a] = await Promise.all([
+    sb.from("bills_live").select("*").or(`status.eq.open,paid_at.gte.${since}`).order("started_at"),
+    sb.from("payment_attempts").select("merchant_trade_no,bill_id,amount,status,payment_type,paid_at").gte("created_at", since),
+  ]);
+  if (b.error) return toast("讀取失敗：" + b.error.message);
+  state.bills = b.data;
+  state.attempts = a.data || [];
+  render();
+}
+
+function onBillChange(payload) {
+  const n = payload.new, o = payload.old;
+  if (n && n.status === "paid" && (!o || o.status !== "paid") && n.payment_method?.startsWith("ecpay:")) {
+    toast(`✅ ${n.label || n.store} 已自助付款 $${NT.format(n.amount)}` + (n.tip ? `，另請喝咖啡 $${NT.format(n.tip)} ☕` : ""));
+  }
+  load();
+}
+
+function visible(b) { return state.store === "全部" || b.store === state.store; }
+
+function render() {
+  document.querySelectorAll("#storeFilter button").forEach((x) => x.classList.toggle("on", x.dataset.v === state.store));
+  const open = state.bills.filter((b) => b.status === "open" && visible(b));
+  $("openCount").textContent = open.length ? `${open.length} 桌` : "";
+  $("openEmpty").classList.toggle("hidden", open.length > 0);
+  $("openList").innerHTML = open.map((b) => {
+    const q = b.live_quote || {};
+    return `<div class="card bill ${b.paying ? "paying" : ""}" data-id="${b.id}">
+      <div class="h"><span class="lab">${esc(b.label || "未命名")}</span>
+        <span class="tag ${storeCls(b.store)}">${esc(b.store)}</span>
+        ${b.rate_type === "weekend" ? '<span class="tag">假日</span>' : ""}
+        ${b.paying ? '<span class="tag warn">客人付款中…</span>' : ""}</div>
+      <div class="amt num">$${NT.format(q.amount ?? 0)}</div>
+      <div class="meta num">${b.party_size} 人・${hm(b.started_at)} 入場・<span data-el="${b.started_at}">${elapsed(b.started_at)}</span>
+        ${q.capped ? "・已達上限" : ""}</div>
+      <div class="acts">
+        <button class="primary" data-act="qr">QR 結帳</button>
+        <button data-act="cash">現金／其他</button>
+        <button data-act="party">改人數</button>
+        <button class="danger" data-act="cancel">取消</button>
+      </div></div>`;
+  }).join("");
+
+  const paid = state.bills.filter((b) => b.status === "paid" && visible(b) && businessDay(b.paid_at) === businessDay(Date.now()))
+    .sort((x, y) => new Date(y.paid_at) - new Date(x.paid_at));
+  $("paidList").innerHTML = paid.map((b) => `<tr>
+    <td>${esc(b.label || "—")}</td><td><span class="tag ${storeCls(b.store)}">${esc(b.store)}</span></td>
+    <td class="r num">${b.party_size}</td><td class="num">${hm(b.started_at)}–${hm(b.ended_at)}</td>
+    <td>${esc(methodName(b.payment_method))}</td><td class="r num">$${NT.format(b.amount)}</td>
+    <td class="r num">${b.tip ? "☕ $" + NT.format(b.tip) : ""}</td></tr>`).join("") ||
+    '<tr><td colspan="7" class="faint">今天還沒有結帳紀錄</td></tr>';
+
+  const by = {};
+  paid.forEach((b) => { const k = b.payment_method?.startsWith("ecpay:") ? "QR 自助" : b.payment_method; by[k] = (by[k] || 0) + b.amount; });
+  const total = paid.reduce((s, b) => s + b.amount, 0);
+  const tips = paid.reduce((s, b) => s + (b.tip || 0), 0), tipCount = paid.filter((b) => b.tip > 0).length;
+  $("sums").innerHTML = `<div class="sum">營收合計<b class="num">$${NT.format(total)}</b></div>` +
+    Object.entries(by).map(([k, v]) => `<div class="sum">${esc(k)}<b class="num">$${NT.format(v)}</b></div>`).join("") +
+    (tips ? `<div class="sum">☕ 咖啡小費（${tipCount} 筆，不計入營收）<b class="num">$${NT.format(tips)}</b></div>` : "");
+
+  // 異常：重複付款或金額不符 → 提醒員工處理退款
+  const billsById = Object.fromEntries(state.bills.map((b) => [b.id, b]));
+  const issues = state.attempts.filter((a) =>
+    a.status === "amount_mismatch" || (a.status === "paid" && billsById[a.bill_id] && billsById[a.bill_id].payment_ref && billsById[a.bill_id].payment_ref !== a.merchant_trade_no));
+  $("dupAlert").classList.toggle("hidden", !issues.length);
+  $("dupAlert").innerHTML = issues.map((a) => {
+    const b = billsById[a.bill_id] || {};
+    return `⚠️ ${esc(b.label || b.store || "")} 訂單 ${esc(a.merchant_trade_no)}（$${NT.format(a.amount)}）` +
+      (a.status === "amount_mismatch" ? "付款金額不符，請至綠界後台確認" : "為重複付款，請至綠界後台退款");
+  }).join("<br>");
+}
+
+function renderTimes() {
+  document.querySelectorAll("[data-el]").forEach((el) => (el.textContent = elapsed(el.dataset.el)));
+}
+
+$("openList").onclick = async (e) => {
+  const act = e.target.dataset.act; if (!act) return;
+  const b = state.bills.find((x) => x.id === e.target.closest(".bill").dataset.id);
+  if (act === "qr") return showQR(b);
+  if (act === "cash") {
+    const amt = b.live_quote?.amount ?? 0;
+    const method = prompt(`${b.label || b.store} 目前應收 $${amt}\n輸入付款方式（現金／LinePay／匯款／文化幣…）`, "現金");
+    if (!method) return;
+    const custom = prompt("實收金額（不變請直接按確定）", amt);
+    if (custom === null) return;
+    const n = Number(custom);
+    if (!Number.isInteger(n) || n < 0) return toast("金額格式不正確");
+    const { error } = await sb.rpc("settle_bill_manual", { p_bill_id: b.id, p_method: method.trim(), p_amount: n === amt ? null : n });
+    if (error) return toast("結帳失敗：" + error.message);
+    toast("已結帳");
+  }
+  if (act === "party") {
+    const v = prompt("修改人數", b.party_size);
+    const n = Number(v);
+    if (v === null) return;
+    if (!Number.isInteger(n) || n < 1 || n > 50) return toast("人數需介於 1–50");
+    const { error } = await sb.from("bills").update({ party_size: n }).eq("id", b.id).eq("status", "open");
+    if (error) return toast("修改失敗：" + error.message);
+  }
+  if (act === "cancel") {
+    if (!confirm(`確定取消 ${b.label || b.store} 這張帳單？`)) return;
+    const { error } = await sb.from("bills").update({ status: "cancelled", ended_at: new Date().toISOString() }).eq("id", b.id).eq("status", "open");
+    if (error) return toast("取消失敗：" + error.message);
+  }
+  load();
+};
+
+// ── QR 視窗 ────────────────────────────────────────
+function showQR(b) {
+  const url = payUrl(b.token);
+  $("qrTitle").textContent = `${b.label || "未命名"}・${b.store}`;
+  $("qrSub").textContent = `${b.party_size} 人・${hm(b.started_at)} 入場`;
+  $("qrbox").innerHTML = "";
+  new QRCode($("qrbox"), { text: url, width: 240, height: 240, correctLevel: QRCode.CorrectLevel.M });
+  $("qrUrl").textContent = url;
+  $("qrCopy").onclick = async () => { await navigator.clipboard.writeText(url); toast("已複製連結"); };
+  $("qrDlg").showModal();
+}
+$("qrClose").onclick = () => $("qrDlg").close();
+$("qrPrint").onclick = () => window.print();
+
+sb.auth.onAuthStateChange((ev) => { if (ev === "SIGNED_OUT") showLogin(); });
+boot();
+</script>
+</body>
+</html>

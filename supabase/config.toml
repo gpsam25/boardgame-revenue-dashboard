@@ -1,0 +1,8 @@
+# 只列出與自助結帳相關的設定；其餘沿用 Supabase 預設值
+[functions.create-payment]
+# 客人不需登入；以 QR 碼內的帳單代碼識別
+verify_jwt = false
+
+[functions.ecpay-notify]
+# 綠界伺服器呼叫，沒有 Supabase JWT；以 CheckMacValue 驗證
+verify_jwt = false
